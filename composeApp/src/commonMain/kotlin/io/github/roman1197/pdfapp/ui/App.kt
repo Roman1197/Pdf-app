@@ -43,7 +43,11 @@ class EditorState(val document: OpenedDocument) {
 private class PasswordPrompt(val file: PickedFile, val wrong: Boolean)
 
 @Composable
-fun App(services: PlatformServices) {
+fun App(
+    services: PlatformServices,
+    /** Platform back handling: Android passes androidx.activity's BackHandler; iOS needs none. */
+    backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
+) {
     var theme by remember {
         mutableStateOf(AppTheme.entries.firstOrNull { it.name == services.setting(SETTING_THEME) } ?: AppTheme.CleanPaper)
     }
@@ -85,7 +89,23 @@ fun App(services: PlatformServices) {
             var showSignatures by remember { mutableStateOf(false) }
             var showPhotos by remember { mutableStateOf(false) }
             var showSettings by remember { mutableStateOf(false) }
+            var askClose by remember { mutableStateOf(false) }
             val current = editor
+
+            // Back goes one screen up at a time. On the home screen it asks before closing the app.
+            backHandler(current != null) {
+                current?.document?.close()
+                editor = null
+            }
+            backHandler(current == null && (showSettings || showSignatures || showPhotos)) {
+                showSettings = false
+                showSignatures = false
+                showPhotos = false
+            }
+            backHandler(current == null && !showSettings && !showSignatures && !showPhotos && passwordPrompt == null && !askClose) {
+                askClose = true
+            }
+
             if (current == null && showSettings) {
                 SettingsScreen(
                     services = services,
@@ -151,6 +171,15 @@ fun App(services: PlatformServices) {
             }
 
             AppLock(services)
+
+            if (askClose) {
+                AlertDialog(
+                    onDismissRequest = { askClose = false },
+                    title = { Text("Close the app?") },
+                    confirmButton = { TextButton(onClick = { askClose = false; services.exitApp() }) { Text("Close") } },
+                    dismissButton = { TextButton(onClick = { askClose = false }) { Text("Stay") } },
+                )
+            }
 
             error?.let { message ->
                 AlertDialog(

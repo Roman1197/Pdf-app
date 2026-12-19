@@ -3,6 +3,7 @@ package io.github.roman1197.pdfapp
 import android.content.Intent
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import io.github.roman1197.pdfapp.platform.AndroidPlatformServices
@@ -17,7 +18,7 @@ class MainActivity : FragmentActivity() {
         services = AndroidPlatformServices(this)
         if (savedInstanceState == null) services.handleIntent(intent)
         setContent {
-            App(services)
+            App(services, backHandler = { enabled, onBack -> BackHandler(enabled = enabled, onBack = onBack) })
         }
     }
 

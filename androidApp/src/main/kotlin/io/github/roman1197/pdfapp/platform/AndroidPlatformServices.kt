@@ -308,6 +308,10 @@ class AndroidPlatformServices(private val activity: FragmentActivity) : Platform
         journal.remove(entry.backupPath)
     }
 
+    override fun exitApp() {
+        activity.finish()
+    }
+
     override fun share(destination: Destination) {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
