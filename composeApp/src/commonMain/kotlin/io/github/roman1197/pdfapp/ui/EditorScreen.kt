@@ -68,17 +68,21 @@ import kotlinx.coroutines.sync.withLock
 /** Keeps the last few rendered pages so scrolling back is instant; 200-page files stay light. */
 class PageCache(private val document: OpenedDocument, private val maxEntries: Int = 8) {
     private val mutex = Mutex()
-    private val cache = object : LinkedHashMap<Pair<PageId, Int>, ImageBitmap>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<PageId, Int>, ImageBitmap>?) = size > maxEntries
-    }
+    // Insertion-ordered; a hit is moved to the end, so the first key is the least recently used.
+    private val cache = LinkedHashMap<Pair<PageId, Int>, ImageBitmap>()
 
     suspend fun get(page: PageId, widthPx: Int): ImageBitmap {
         // Render in steps so zooming doesn't re-render on every frame.
         val w = ((widthPx + 255) / 256 * 256).coerceIn(256, 3072)
         val key = page to w
-        mutex.withLock { cache[key] }?.let { return it }
+        mutex.withLock {
+            cache.remove(key)?.let { cache[key] = it; return it }
+        }
         val bitmap = document.render(page, w)
-        mutex.withLock { cache[key] = bitmap }
+        mutex.withLock {
+            cache[key] = bitmap
+            while (cache.size > maxEntries) cache.remove(cache.keys.first())
+        }
         return bitmap
     }
 }
