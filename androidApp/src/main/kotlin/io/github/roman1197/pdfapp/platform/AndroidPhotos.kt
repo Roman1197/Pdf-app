@@ -25,7 +25,9 @@ object AndroidPhotos {
     fun decode(context: Context, uri: Uri, maxPx: Int, extraQuarterTurns: Int = 0): Bitmap? {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+        // decodeStream returns null when only bounds are requested, so check the size instead.
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
         while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPx) sample *= 2
         val raw = resolver.openInputStream(uri)?.use {
