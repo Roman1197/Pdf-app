@@ -55,6 +55,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.roman1197.pdfapp.core.model.PageId
+import io.github.roman1197.pdfapp.core.model.PointPt
+import io.github.roman1197.pdfapp.core.model.PointPx
+import androidx.compose.foundation.gestures.detectTapGestures
+import io.github.roman1197.pdfapp.core.model.DocumentPages
+import io.github.roman1197.pdfapp.core.model.PageSource
+import io.github.roman1197.pdfapp.core.model.PageState
+import io.github.roman1197.pdfapp.core.model.SizePt
+import androidx.compose.foundation.layout.requiredSize
 import io.github.roman1197.pdfapp.core.model.FieldType
 import io.github.roman1197.pdfapp.core.model.FieldWidget
 import io.github.roman1197.pdfapp.core.model.FormField
@@ -144,6 +152,8 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
     var signTarget by remember { mutableStateOf<Pair<PageId, FieldWidget>?>(null) }
     var askFlatten by remember { mutableStateOf<Boolean?>(null) } // overwrite? while asking
     val focusManager = LocalFocusManager.current
+    var textTool by remember { mutableStateOf<String?>(null) } // "text" or "date" while waiting for a tap
+    var textDraft by remember { mutableStateOf<Pair<PageId, PointPt>?>(null) }
 
     LaunchedEffect(document) {
         fields = runCatching { document.formFields() }.getOrDefault(emptyList())
@@ -297,8 +307,17 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 ) {
                     itemsIndexed(pages, key = { _, p -> p.id.value }) { _, page ->
                         val size = page.box.displaySize
-                        Box(Modifier.fillMaxWidth().aspectRatio(size.width / size.height)) {
-                            PageImage(cache = cache, page = page.id, widthPx = pageWidthPx, modifier = Modifier.fillMaxSize())
+                        val scale0 = pageWidthPx / size.width
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(size.width / size.height)
+                                .pointerInput(textTool, page.id, page.box) {
+                                    if (textTool == null) return@pointerInput
+                                    detectTapGestures { o ->
+                                        textDraft = page.id to PageTransform(page.box, scale0).toPdf(PointPx(o.x, o.y))
+                                    }
+                                },
+                        ) {
+                            PageImage(cache = cache, page = page, opened = state.session.opened, widthPx = pageWidthPx, modifier = Modifier.fillMaxSize())
                             val scale = pageWidthPx / size.width
                             val t = PageTransform(page.box, scale)
                             // Stamps already placed on this page.
@@ -308,6 +327,21 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                                 val w = op.placement.size.width * scale
                                 val h = op.placement.size.height * scale
                                 StampImage(bitmapOf(op.image), c.x - w / 2, c.y - h / 2, w, h, op.placement.rotationCw)
+                            }
+                            for (op in state.session.opsOn(page.id)) {
+                                if (op !is EditOp.AddText) continue
+                                val at = t.toScreen(op.at)
+                                val fontPx = op.style.sizePt * scale
+                                val density = LocalDensity.current
+                                Text(
+                                    op.text,
+                                    style = androidx.compose.ui.text.TextStyle(
+                                        fontSize = with(density) { fontPx.toSp() },
+                                        color = Color(op.style.colorArgb),
+                                    ),
+                                    softWrap = false,
+                                    modifier = Modifier.offset { IntOffset(at.x.roundToInt(), (at.y - fontPx * 1.05f).roundToInt()) },
+                                )
                             }
                             if (formMode && fields.isNotEmpty() && pending == null) {
                                 FormOverlay(
@@ -385,6 +419,12 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = { signTarget = null; pickingSignature = true }) { Text("Sign") }
+                TextButton(onClick = { textTool = if (textTool == "text") null else "text" }) {
+                    Text(if (textTool == "text") "Tap page…" else "Text")
+                }
+                TextButton(onClick = { textTool = if (textTool == "date") null else "date" }) {
+                    Text(if (textTool == "date") "Tap page…" else "Date")
+                }
                 if (fields.isNotEmpty()) {
                     TextButton(onClick = { formMode = !formMode }) { Text(if (formMode) "Hide form" else "Form") }
                 }
@@ -405,7 +445,7 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
 
     if (showPages) {
         PageGrid(
-            pages = pages.map { it.id to it.box.displaySize.let { s -> s.width / s.height } },
+            state = state,
             cache = thumbs,
             onPick = { index ->
                 showPages = false
@@ -422,6 +462,18 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
             onPick = { sig ->
                 pickingSignature = false
                 startPlacing(sig)
+            },
+        )
+    }
+
+    textDraft?.let { (pageId, at) ->
+        TextDialog(
+            initial = if (textTool == "date") services.today() else "",
+            onDismiss = { textDraft = null },
+            onAdd = { text, sizePt ->
+                textDraft = null
+                textTool = null
+                state.perform(EditOp.AddText(pageId, at, text, io.github.roman1197.pdfapp.core.model.TextStyle(sizePt = sizePt)))
             },
         )
     }
@@ -468,57 +520,117 @@ private fun StampImage(
     )
 }
 
+/**
+ * A page as it currently stands: the original page rendered, turned by any rotation added in the
+ * editor; inserted pages are blank.
+ */
 @Composable
-private fun PageImage(cache: PageCache, page: PageId, widthPx: Int, modifier: Modifier) {
-    val bitmap by produceState<ImageBitmap?>(null, page, widthPx) {
-        value = runCatching { cache.get(page, widthPx) }.getOrNull()
-    }
+private fun PageImage(cache: PageCache, page: PageState, opened: DocumentPages, widthPx: Int, modifier: Modifier) {
+    val original = if (page.id in opened) opened[page.id].box.rotation else null
     Box(modifier.background(Color.White), contentAlignment = Alignment.Center) {
+        if (page.source !is PageSource.Original || original == null) return@Box
+        val delta = ((page.box.rotation.degrees - original.degrees) % 360 + 360) % 360
+        val swap = delta == 90 || delta == 270
+        // Render at the width the unrotated page will have on screen.
+        val renderWidth = if (swap) (widthPx * page.box.displaySize.width / page.box.displaySize.height).toInt() else widthPx
+        val bitmap by produceState<ImageBitmap?>(null, page.id, renderWidth) {
+            value = runCatching { cache.get(page.id, renderWidth) }.getOrNull()
+        }
         val b = bitmap
         if (b == null) {
             CircularProgressIndicator()
         } else {
-            Image(bitmap = b, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val w = if (swap) maxHeight else maxWidth
+                val h = if (swap) maxWidth else maxHeight
+                Image(
+                    bitmap = b, contentDescription = null, contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.requiredSize(w, h).graphicsLayer { rotationZ = delta.toFloat() },
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun PageGrid(
-    pages: List<Pair<PageId, Float>>,
+    state: EditorState,
     cache: PageCache,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    @Suppress("UNUSED_VARIABLE") val v = state.version
+    val pages = state.session.pages.pages
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Pages", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                TextButton(onClick = onDismiss) { Text("Close") }
+                TextButton(onClick = { state.undo() }, enabled = state.session.canUndo) { Text("Undo") }
+                TextButton(onClick = {
+                    val last = pages.last().box.displaySize
+                    state.perform(EditOp.InsertBlankPage(state.session.newPageId(), pages.size, SizePt(last.width, last.height)))
+                }) { Text("+ Blank page") }
+                TextButton(onClick = onDismiss) { Text("Done") }
             }
-            val thumbPx = with(LocalDensity.current) { 112.dp.roundToPx() }
+            Text(
+                "Tap a page to go to it. ↻ rotates, ◀ ▶ move, ✕ deletes.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            val thumbPx = with(LocalDensity.current) { 120.dp.roundToPx() }
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(112.dp),
+                columns = GridCells.Adaptive(120.dp),
                 modifier = Modifier.fillMaxSize().padding(8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                itemsIndexed(pages, key = { _, p -> p.first.value }) { index, (id, ratio) ->
-                    Column(
-                        Modifier.clickable { onPick(index) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
+                itemsIndexed(pages, key = { _, p -> p.id.value }) { index, page ->
+                    val ratio = page.box.displaySize.let { it.width / it.height }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         PageImage(
                             cache = cache,
-                            page = id,
+                            page = page,
+                            opened = state.session.opened,
                             widthPx = thumbPx,
                             modifier = Modifier.fillMaxWidth().aspectRatio(ratio)
-                                .border(1.dp, MaterialTheme.colorScheme.outline),
+                                .border(1.dp, MaterialTheme.colorScheme.outline)
+                                .clickable { onPick(index) },
                         )
                         Text("${index + 1}", style = MaterialTheme.typography.bodySmall)
+                        Row {
+                            TextButton(onClick = { state.perform(EditOp.MovePage(page.id, index - 1)) }, enabled = index > 0) { Text("◀") }
+                            TextButton(onClick = { state.perform(EditOp.RotatePage(page.id, 90)) }) { Text("↻") }
+                            TextButton(onClick = { state.perform(EditOp.MovePage(page.id, index + 1)) }, enabled = index < pages.lastIndex) { Text("▶") }
+                            TextButton(onClick = { state.perform(EditOp.DeletePage(page.id)) }, enabled = pages.size > 1) { Text("✕") }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun TextDialog(initial: String, onDismiss: () -> Unit, onAdd: (String, Float) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    var sizePt by remember { mutableFloatStateOf(12f) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add text") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (s in listOf(10f, 12f, 16f, 24f)) {
+                        androidx.compose.material3.FilterChip(
+                            selected = sizePt == s, onClick = { sizePt = s }, label = { Text("${s.toInt()} pt") },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onAdd(text.trim(), sizePt) }, enabled = text.isNotBlank()) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

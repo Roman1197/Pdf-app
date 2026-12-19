@@ -147,6 +147,9 @@ class AndroidPlatformServices(private val activity: ComponentActivity) : Platfor
         return PickedFile(uri.toString(), "Scan $stamp.pdf")
     }
 
+    override fun today(): String =
+        java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+
     override fun setScreenSecure(secure: Boolean) {
         activity.runOnUiThread {
             if (secure) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

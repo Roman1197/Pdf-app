@@ -57,4 +57,5 @@ class IosPlatformServices : PlatformServices {
     override suspend fun photosToPdf(photos: List<PhotoPage>, options: PageOptions, name: String): PickedFile =
         throw UnsupportedOperationException("Not available on iPhone yet")
     override suspend fun scanDocument(): PickedFile? = throw UnsupportedOperationException("Not available on iPhone yet")
+    override fun today(): String = ""
 }

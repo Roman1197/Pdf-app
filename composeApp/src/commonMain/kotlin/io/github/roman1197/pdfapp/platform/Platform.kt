@@ -77,6 +77,9 @@ interface PlatformServices {
 
     /** The system document scanner (edge detection, perspective fix); returns the scanned PDF or null. */
     suspend fun scanDocument(): PickedFile?
+
+    /** Today's date as people write it here, for the Date stamp. */
+    fun today(): String
 }
 
 /** One photo in "Photos to PDF", with extra clockwise quarter turns the person added. */
