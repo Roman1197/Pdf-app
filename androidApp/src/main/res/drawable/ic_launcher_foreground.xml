@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Page with a folded corner and a signature. Drawn inside the 66dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,25h28l10,10v48a4,4 0 0,1 -4,4h-34a4,4 0 0,1 -4,-4v-54a4,4 0 0,1 4,-4z" />
+    <path
+        android:fillColor="#BFD6FB"
+        android:pathData="M65,25l10,10h-10z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#D1DCEF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M43,43h20M43,50h24" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2F6FEB"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,70c3,-8 6,-8 7,-3s3,4 4,1c1,-3 3,-6 5,-3s3,3 4,1c1,-2 3,-4 5,-1" />
+</vector>

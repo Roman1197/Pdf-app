@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,6 +65,8 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            AppLogo(36.dp)
+            Spacer(Modifier.width(10.dp))
             Text("PDF App", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
             if (busy) CircularProgressIndicator(modifier = Modifier.height(24.dp))
             TextButton(onClick = onSettings) { Text("Settings") }

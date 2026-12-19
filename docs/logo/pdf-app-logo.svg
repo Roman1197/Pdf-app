@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Master logo. The launcher icon uses the same shapes in res/drawable. -->
+  <rect width="512" height="512" rx="112" fill="#2F6FEB"/>
+  <path d="M176 128h112l80 80v256a24 24 0 0 1 -24 24h-168a24 24 0 0 1 -24 -24v-312a24 24 0 0 1 24 -24z" fill="#FFFFFF"/>
+  <path d="M288 128l80 80h-48a32 32 0 0 1 -32 -32z" fill="#BFD6FB"/>
+  <path d="M208 224h96M208 256h120" stroke="#D1DCEF" stroke-width="16" stroke-linecap="round" fill="none"/>
+  <path d="M208 352c24 -64 48 -64 56 -24s24 32 32 8c8 -24 24 -48 40 -24s24 24 32 8c8 -16 24 -32 40 -8" stroke="#2F6FEB" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

@@ -91,21 +91,26 @@ fun PhotosToPdfScreen(services: PlatformServices, onClose: () -> Unit, onCreated
             ) {
                 itemsIndexed(photos, key = { i, p -> "${p.photo.uri}#$i" }) { index, page ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val thumb by produceState<ImageBitmap?>(null, page.photo.uri) {
+                        // null = still loading, Unreadable = could not decode, so show a tile rather than spin forever.
+                        val thumb by produceState<ThumbState>(ThumbState.Loading, page.photo.uri) {
                             value = runCatching { services.thumbnail(page.photo, 360) }.getOrNull()
+                                ?.let { ThumbState.Ready(it) } ?: ThumbState.Unreadable
                         }
                         Box(
                             Modifier.fillMaxWidth().aspectRatio(0.75f).background(Color.White)
                                 .border(1.dp, MaterialTheme.colorScheme.outline),
                             contentAlignment = Alignment.Center,
                         ) {
-                            thumb?.let {
-                                Image(
-                                    it, null, contentScale = ContentScale.Fit,
+                            when (val t = thumb) {
+                                is ThumbState.Ready -> Image(
+                                    t.bitmap, null, contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize().padding(4.dp)
                                         .graphicsLayer { rotationZ = page.quarterTurns * 90f },
                                 )
-                            } ?: CircularProgressIndicator()
+                                ThumbState.Unreadable -> Text("Can't preview", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(4.dp))
+                                ThumbState.Loading -> CircularProgressIndicator()
+                            }
                         }
                         Text("${index + 1}", style = MaterialTheme.typography.bodySmall)
                         Row {
@@ -147,4 +152,10 @@ fun PhotosToPdfScreen(services: PlatformServices, onClose: () -> Unit, onCreated
             }
         }
     }
+}
+
+private sealed interface ThumbState {
+    data object Loading : ThumbState
+    data object Unreadable : ThumbState
+    data class Ready(val bitmap: ImageBitmap) : ThumbState
 }
