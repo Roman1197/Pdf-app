@@ -40,6 +40,7 @@ class IosPlatformServices : PlatformServices {
     override suspend fun restore(entry: PendingRecovery) = SaveResult.NotSaved("Not available on iPhone yet")
     override suspend fun discardRecovery(entry: PendingRecovery) = Unit
     override fun share(destination: Destination) = Unit
+    override fun exitApp() = Unit // iOS apps are not closed programmatically
 
     override val signatureVault: SignatureVault = object : SignatureVault {
         private val items = mutableMapOf<String, Signature>()

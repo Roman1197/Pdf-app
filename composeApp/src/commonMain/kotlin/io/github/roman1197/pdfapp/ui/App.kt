@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import io.github.roman1197.pdfapp.core.files.PickedFile
 import io.github.roman1197.pdfapp.core.model.EditOp
@@ -85,7 +86,23 @@ fun App(services: PlatformServices) {
             var showSignatures by remember { mutableStateOf(false) }
             var showPhotos by remember { mutableStateOf(false) }
             var showSettings by remember { mutableStateOf(false) }
+            var askClose by remember { mutableStateOf(false) }
             val current = editor
+
+            // Back goes one screen up at a time. On the home screen it asks before closing the app.
+            BackHandler(enabled = current != null) {
+                current?.document?.close()
+                editor = null
+            }
+            BackHandler(enabled = current == null && (showSettings || showSignatures || showPhotos)) {
+                showSettings = false
+                showSignatures = false
+                showPhotos = false
+            }
+            BackHandler(enabled = current == null && !showSettings && !showSignatures && !showPhotos && passwordPrompt == null && !askClose) {
+                askClose = true
+            }
+
             if (current == null && showSettings) {
                 SettingsScreen(
                     services = services,
@@ -151,6 +168,15 @@ fun App(services: PlatformServices) {
             }
 
             AppLock(services)
+
+            if (askClose) {
+                AlertDialog(
+                    onDismissRequest = { askClose = false },
+                    title = { Text("Close the app?") },
+                    confirmButton = { TextButton(onClick = { askClose = false; services.exitApp() }) { Text("Close") } },
+                    dismissButton = { TextButton(onClick = { askClose = false }) { Text("Stay") } },
+                )
+            }
 
             error?.let { message ->
                 AlertDialog(

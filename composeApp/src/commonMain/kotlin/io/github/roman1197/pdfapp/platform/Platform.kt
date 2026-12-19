@@ -58,6 +58,9 @@ interface PlatformServices {
 
     fun share(destination: Destination)
 
+    /** Closes the app (Android: finishes the activity). */
+    fun exitApp()
+
     /** Encrypted, device-only storage for signatures (excluded from backups). */
     val signatureVault: SignatureVault
 
