@@ -40,7 +40,14 @@ import io.github.roman1197.pdfapp.platform.PlatformServices
 import kotlinx.coroutines.launch
 
 @Composable
-fun HomeScreen(services: PlatformServices, busy: Boolean, onOpen: (PickedFile) -> Unit, onSignatures: () -> Unit) {
+fun HomeScreen(
+    services: PlatformServices,
+    busy: Boolean,
+    onOpen: (PickedFile) -> Unit,
+    onSignatures: () -> Unit,
+    onPhotos: () -> Unit,
+    onScan: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var recents by remember { mutableStateOf<List<RecentFile>>(emptyList()) }
     var recoveries by remember { mutableStateOf<List<PendingRecovery>>(emptyList()) }
@@ -96,11 +103,13 @@ fun HomeScreen(services: PlatformServices, busy: Boolean, onOpen: (PickedFile) -
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().height(56.dp),
         ) { Text("Open PDF") }
-        OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text("Photos to PDF")
-        }
-        OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-            Text("Scan")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onPhotos, enabled = !busy, modifier = Modifier.weight(1f).height(56.dp)) {
+                Text("Photos to PDF")
+            }
+            OutlinedButton(onClick = onScan, enabled = !busy, modifier = Modifier.weight(1f).height(56.dp)) {
+                Text("Scan")
+            }
         }
         OutlinedButton(onClick = onSignatures, modifier = Modifier.fillMaxWidth().height(56.dp)) {
             Text("My signatures")

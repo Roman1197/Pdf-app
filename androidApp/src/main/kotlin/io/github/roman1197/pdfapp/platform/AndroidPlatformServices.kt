@@ -1,6 +1,13 @@
 package io.github.roman1197.pdfapp.platform
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.IntentSender
+import androidx.activity.result.IntentSenderRequest
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import io.github.roman1197.pdfapp.core.pdf.PageOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -90,6 +97,55 @@ class AndroidPlatformServices(private val activity: ComponentActivity) : Platfor
 
     override fun decodeImage(bytes: ByteArray): ImageBitmap =
         (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)).asImageBitmap()
+
+    private var pendingPhotos: CompletableDeferred<List<Uri>>? = null
+    private val photosLauncher = activity.registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) {
+        pendingPhotos?.complete(it)
+    }
+
+    override suspend fun pickPhotos(): List<PickedFile> {
+        val deferred = CompletableDeferred<List<Uri>>().also { pendingPhotos = it }
+        photosLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        return deferred.await().map { PickedFile(it.toString(), displayName(it)) }
+    }
+
+    override suspend fun thumbnail(photo: PickedFile, maxPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+        AndroidPhotos.decode(context, Uri.parse(photo.uri), maxPx)?.asImageBitmap()
+    }
+
+    override suspend fun photosToPdf(photos: List<PhotoPage>, options: PageOptions, name: String): PickedFile =
+        withContext(Dispatchers.IO) {
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date())
+            val fileName = "$name $stamp.pdf"
+            val out = File(File(context.cacheDir, "created"), fileName)
+            AndroidPhotos.toPdf(context, photos, options, out)
+            PickedFile(Uri.fromFile(out).toString(), fileName)
+        }
+
+    private var pendingScan: CompletableDeferred<Uri?>? = null
+    private val scanLauncher = activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val uri = if (result.resultCode == Activity.RESULT_OK) {
+            GmsDocumentScanningResult.fromActivityResultIntent(result.data)?.pdf?.uri
+        } else null
+        pendingScan?.complete(uri)
+    }
+
+    override suspend fun scanDocument(): PickedFile? {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        val sender = CompletableDeferred<IntentSender>()
+        GmsDocumentScanning.getClient(options).getStartScanIntent(activity)
+            .addOnSuccessListener { sender.complete(it) }
+            .addOnFailureListener { sender.completeExceptionally(it) }
+        val deferred = CompletableDeferred<Uri?>().also { pendingScan = it }
+        scanLauncher.launch(IntentSenderRequest.Builder(sender.await()).build())
+        val uri = deferred.await() ?: return null
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date())
+        return PickedFile(uri.toString(), "Scan $stamp.pdf")
+    }
 
     override fun setScreenSecure(secure: Boolean) {
         activity.runOnUiThread {

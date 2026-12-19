@@ -6,6 +6,7 @@ import io.github.roman1197.pdfapp.core.files.PickedFile
 import io.github.roman1197.pdfapp.core.model.EditOp
 import io.github.roman1197.pdfapp.core.pdf.AppPlatform
 import io.github.roman1197.pdfapp.core.pdf.Destination
+import io.github.roman1197.pdfapp.core.pdf.PageOptions
 import io.github.roman1197.pdfapp.core.pdf.PendingRecovery
 import io.github.roman1197.pdfapp.core.pdf.SaveResult
 import io.github.roman1197.pdfapp.core.signatures.Signature
@@ -51,4 +52,9 @@ class IosPlatformServices : PlatformServices {
     override fun encodePng(image: ImageBitmap): ByteArray = ByteArray(0)
     override fun decodeImage(bytes: ByteArray): ImageBitmap = ImageBitmap(1, 1)
     override fun setScreenSecure(secure: Boolean) = Unit
+    override suspend fun pickPhotos(): List<PickedFile> = emptyList()
+    override suspend fun thumbnail(photo: PickedFile, maxPx: Int): ImageBitmap? = null
+    override suspend fun photosToPdf(photos: List<PhotoPage>, options: PageOptions, name: String): PickedFile =
+        throw UnsupportedOperationException("Not available on iPhone yet")
+    override suspend fun scanDocument(): PickedFile? = throw UnsupportedOperationException("Not available on iPhone yet")
 }

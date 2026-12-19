@@ -78,15 +78,37 @@ fun App(services: PlatformServices) {
             }
 
             var showSignatures by remember { mutableStateOf(false) }
+            var showPhotos by remember { mutableStateOf(false) }
             val current = editor
             if (current == null && showSignatures) {
                 SignatureLibraryScreen(services = services, onClose = { showSignatures = false })
+            } else if (current == null && showPhotos) {
+                PhotosToPdfScreen(
+                    services = services,
+                    onClose = { showPhotos = false },
+                    onCreated = {
+                        showPhotos = false
+                        open(it)
+                    },
+                )
             } else if (current == null) {
                 HomeScreen(
                     services = services,
                     busy = busy,
                     onOpen = { open(it) },
                     onSignatures = { showSignatures = true },
+                    onPhotos = { showPhotos = true },
+                    onScan = {
+                        scope.launch {
+                            try {
+                                services.scanDocument()?.let { open(it) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = "The scanner isn't available: ${e.message ?: e::class.simpleName}"
+                            }
+                        }
+                    },
                 )
             } else {
                 EditorScreen(

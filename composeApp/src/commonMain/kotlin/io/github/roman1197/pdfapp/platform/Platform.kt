@@ -9,6 +9,7 @@ import io.github.roman1197.pdfapp.core.model.FormField
 import io.github.roman1197.pdfapp.core.model.PageId
 import io.github.roman1197.pdfapp.core.pdf.AppPlatform
 import io.github.roman1197.pdfapp.core.pdf.Destination
+import io.github.roman1197.pdfapp.core.pdf.PageOptions
 import io.github.roman1197.pdfapp.core.pdf.PendingRecovery
 import io.github.roman1197.pdfapp.core.pdf.SaveResult
 import io.github.roman1197.pdfapp.core.signatures.SignatureVault
@@ -62,7 +63,24 @@ interface PlatformServices {
 
     /** Hides the screen from screenshots and the app switcher while signatures are shown. */
     fun setScreenSecure(secure: Boolean)
+
+    /** Photo Picker, several at once; empty if cancelled. */
+    suspend fun pickPhotos(): List<PickedFile>
+
+    suspend fun thumbnail(photo: PickedFile, maxPx: Int): ImageBitmap?
+
+    /**
+     * Builds a PDF from [photos] (each downscaled to ~2000 px and stored as JPEG) and returns it,
+     * ready to open in the Editor.
+     */
+    suspend fun photosToPdf(photos: List<PhotoPage>, options: PageOptions, name: String): PickedFile
+
+    /** The system document scanner (edge detection, perspective fix); returns the scanned PDF or null. */
+    suspend fun scanDocument(): PickedFile?
 }
+
+/** One photo in "Photos to PDF", with extra clockwise quarter turns the person added. */
+data class PhotoPage(val photo: PickedFile, val quarterTurns: Int = 0)
 
 interface OpenedDocument {
     val file: PickedFile
