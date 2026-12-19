@@ -47,3 +47,21 @@ class SignaturesTest {
         assertEquals(sig, Json.decodeFromString(Signature.serializer(), json))
     }
 }
+
+class SignatureCodecTest {
+    @Test
+    fun codecRoundTripsEveryKind() {
+        val all = listOf(
+            Signature("a", "Drawn", SignatureKind.Signature, SignatureContent.Drawn(listOf(Stroke(listOf(InkPoint(1f, 2f)))), 10f, 5f)),
+            Signature("b", "Photo", SignatureKind.Initials, SignatureContent.Photo(byteArrayOf(9, 8, 7))),
+            Signature("c", "Typed", SignatureKind.Signature, SignatureContent.Typed("רומן Роман", "casual"), isDefault = true),
+        )
+        for (s in all) assertEquals(s, SignatureCodec.decode(SignatureCodec.encode(s)))
+    }
+
+    @Test
+    fun drawnBounds() {
+        val d = SignatureContent.Drawn(listOf(Stroke(listOf(InkPoint(5f, 7f), InkPoint(20f, 3f)))), 100f, 50f)
+        assertEquals(listOf(5f, 3f, 20f, 7f), d.bounds()!!.toList())
+    }
+}

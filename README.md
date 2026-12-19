@@ -6,6 +6,19 @@ and turn photos into PDFs. No cloud, no accounts. Files and signatures stay on t
 
 The design is in the [PDF App design doc](https://claude.ai/artifact/RBvVmEG7rZj5Pn3GjmM71N).
 
+## Install on your phone
+
+Every push to `main` builds the app and publishes it here (no GitHub login needed):
+
+**https://github.com/Roman1197/Pdf-app/releases/download/latest/pdf-app.apk**
+
+Open the link on the Android phone, then open the downloaded file. The first time, Android asks you
+to allow installs from your browser. Later builds install over the previous one.
+
+This is a debug build signed with the shared key in `androidApp/ci-debug.keystore`. Before signatures
+are stored on the device (M3), switch the download to a release build signed with a private key
+(the `ANDROID_KEYSTORE_*` secrets below).
+
 ## Status: M0, skeleton and engine spike
 
 | Milestone | What | State |
