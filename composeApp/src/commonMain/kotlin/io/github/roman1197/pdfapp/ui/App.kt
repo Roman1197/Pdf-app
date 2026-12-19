@@ -18,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import io.github.roman1197.pdfapp.core.files.PickedFile
 import io.github.roman1197.pdfapp.core.model.EditOp
@@ -44,7 +43,11 @@ class EditorState(val document: OpenedDocument) {
 private class PasswordPrompt(val file: PickedFile, val wrong: Boolean)
 
 @Composable
-fun App(services: PlatformServices) {
+fun App(
+    services: PlatformServices,
+    /** Platform back handling: Android passes androidx.activity's BackHandler; iOS needs none. */
+    backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
+) {
     var theme by remember {
         mutableStateOf(AppTheme.entries.firstOrNull { it.name == services.setting(SETTING_THEME) } ?: AppTheme.CleanPaper)
     }
@@ -90,16 +93,16 @@ fun App(services: PlatformServices) {
             val current = editor
 
             // Back goes one screen up at a time. On the home screen it asks before closing the app.
-            BackHandler(enabled = current != null) {
+            backHandler(current != null) {
                 current?.document?.close()
                 editor = null
             }
-            BackHandler(enabled = current == null && (showSettings || showSignatures || showPhotos)) {
+            backHandler(current == null && (showSettings || showSignatures || showPhotos)) {
                 showSettings = false
                 showSignatures = false
                 showPhotos = false
             }
-            BackHandler(enabled = current == null && !showSettings && !showSignatures && !showPhotos && passwordPrompt == null && !askClose) {
+            backHandler(current == null && !showSettings && !showSignatures && !showPhotos && passwordPrompt == null && !askClose) {
                 askClose = true
             }
 
