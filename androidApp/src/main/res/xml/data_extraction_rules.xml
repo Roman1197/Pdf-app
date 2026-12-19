@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ backup rules. Signatures are encrypted with a device-bound Keystore key and must never
+  leave the device: a new or reset phone starts with an empty signature library (by design).
+  "signatures" must match SIGNATURE_DIR in core/signatures.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="signatures/" />
+        <exclude domain="file" path="save-backups/" />
+        <exclude domain="file" path="work/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="signatures/" />
+        <exclude domain="file" path="save-backups/" />
+        <exclude domain="file" path="work/" />
+    </device-transfer>
+</data-extraction-rules>
