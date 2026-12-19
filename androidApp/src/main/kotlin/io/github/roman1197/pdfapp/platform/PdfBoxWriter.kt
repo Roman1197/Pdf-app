@@ -65,7 +65,8 @@ object PdfBoxWriter {
                     ?: doc.pages.firstOrNull { p -> p.annotations.any { it.cosObject == w.cosObject } }?.cosObject
                 val id = pageCos?.let(pageIdOf::get) ?: return@mapNotNull null
                 val r = w.rectangle ?: return@mapNotNull null
-                FieldWidget(id, RectPt(r.lowerLeftX, r.lowerLeftY, r.upperRightX, r.upperRightY))
+                val on = w.appearance?.normalAppearance?.takeIf { it.isSubDictionary }?.subDictionary?.keys?.map { it.name }?.firstOrNull { it != "Off" }
+                FieldWidget(id, RectPt(r.lowerLeftX, r.lowerLeftY, r.upperRightX, r.upperRightY), on)
             }
             FormField(
                 name = field.fullyQualifiedName,

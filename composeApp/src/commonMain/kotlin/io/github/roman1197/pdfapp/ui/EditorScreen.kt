@@ -55,6 +55,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.roman1197.pdfapp.core.model.PageId
+import io.github.roman1197.pdfapp.core.model.FieldType
+import io.github.roman1197.pdfapp.core.model.FieldWidget
+import io.github.roman1197.pdfapp.core.model.FormField
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -134,6 +138,28 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
     var saveMenu by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var fields by remember(document) { mutableStateOf<List<FormField>>(emptyList()) }
+    var formMode by remember { mutableStateOf(true) }
+    var focusTarget by remember { mutableStateOf<String?>(null) }
+    var signTarget by remember { mutableStateOf<Pair<PageId, FieldWidget>?>(null) }
+    var askFlatten by remember { mutableStateOf<Boolean?>(null) } // overwrite? while asking
+    val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(document) {
+        fields = runCatching { document.formFields() }.getOrDefault(emptyList())
+    }
+    val pageOrder = pages.withIndex().associate { (i, p) -> p.id to i }
+    val fillable = fields
+        .filter { it.type == FieldType.Text && !it.readOnly && it.widgets.any { w -> w.page in pageOrder } }
+        .sortedWith(compareBy<FormField>({ pageOrder[it.widgets.first().page] ?: 0 }, { -it.widgets.first().rect.top }, { it.widgets.first().rect.left }))
+
+    fun jumpToField(delta: Int) {
+        if (fillable.isEmpty()) return
+        val i = fillable.indexOfFirst { it.name == focusTarget }
+        val next = fillable[((if (i < 0) -1 else i) + delta).mod(fillable.size)]
+        focusTarget = next.name
+        pageOrder[next.widgets.first().page]?.let { scope.launch { listState.animateScrollToItem(it) } }
+    }
 
     fun bitmapOf(png: PngImage): ImageBitmap = stampBitmaps.getOrPut(png) { services.decodeImage(png.bytes) }
 
@@ -150,17 +176,23 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
         }
     }
 
-    fun save(overwrite: Boolean) {
+    fun save(overwrite: Boolean, flatten: Boolean = false) {
+        focusManager.clearFocus() // commits the field being typed in
         scope.launch {
             saving = true
             try {
                 if (overwrite) {
-                    handle(services.overwrite(document, state.session.ops, flattenForms = false))
+                    handle(services.overwrite(document, state.session.ops, flattenForms = flatten))
                 } else {
-                    val kind = if (state.session.ops.any { it is EditOp.PlaceImage }) EditKind.Signed else EditKind.Edited
+                    val ops = state.session.ops
+                    val kind = when {
+                        ops.any { it is EditOp.PlaceImage } -> EditKind.Signed
+                        ops.any { it is EditOp.SetField } -> EditKind.Filled
+                        else -> EditKind.Edited
+                    }
                     val name = SavePolicy.suggestedName(document.file.displayName, kind)
                     val dest = services.createDocument(name) ?: return@launch
-                    handle(services.saveAs(document, state.session.ops, flattenForms = false, to = dest))
+                    handle(services.saveAs(document, state.session.ops, flattenForms = flatten, to = dest))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -176,9 +208,30 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
         val bitmap = renderer.render(sig) ?: return
         val png = PngImage(services.encodePng(bitmap))
         stampBitmaps[png] = bitmap
+        val target = signTarget
+        signTarget = null
+        if (target != null && target.first in state.session.pages) {
+            // Fit the signature inside the signature field the person tapped.
+            val box = state.session.pages[target.first].box
+            val size = box.displaySize
+            val r = PageTransform(box, 1f).toScreen(target.second.rect)
+            val aspect = bitmap.height.toFloat() / bitmap.width
+            val wPt = if (r.height / r.width < aspect) r.height / aspect else r.width
+            pending = Pending(
+                target.first, png, bitmap,
+                cx = (r.left + r.right) / 2 / size.width,
+                cy = (r.top + r.bottom) / 2 / size.height,
+                w = wPt * 0.95f / size.width,
+            )
+            return
+        }
         val page = pages.getOrNull(listState.firstVisibleItemIndex) ?: pages.first()
         val width = if (sig.kind == SignatureKind.Initials) 0.15f else 0.35f
         pending = Pending(page.id, png, bitmap, cx = 0.5f, cy = 0.5f, w = width)
+    }
+
+    fun requestSave(overwrite: Boolean) {
+        if (fields.isNotEmpty()) askFlatten = overwrite else save(overwrite)
     }
 
     fun place() {
@@ -256,6 +309,20 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                                 val h = op.placement.size.height * scale
                                 StampImage(bitmapOf(op.image), c.x - w / 2, c.y - h / 2, w, h, op.placement.rotationCw)
                             }
+                            if (formMode && fields.isNotEmpty() && pending == null) {
+                                FormOverlay(
+                                    state = state,
+                                    fields = fields,
+                                    widgetsOnPage = fields.flatMap { f -> f.widgets.filter { it.page == page.id }.map { f to it } },
+                                    transform = t,
+                                    focusTarget = focusTarget,
+                                    onFocused = { focusTarget = it },
+                                    onSignatureField = { w ->
+                                        signTarget = page.id to w
+                                        pickingSignature = true
+                                    },
+                                )
+                            }
                             val p = pending
                             if (p != null && p.page == page.id) {
                                 val pagePxH = pageWidthPx * size.height / size.width
@@ -281,6 +348,17 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
         }
 
         HorizontalDivider()
+        if (formMode && fillable.isNotEmpty() && pending == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { jumpToField(-1) }) { Text("‹ Previous field") }
+                TextButton(onClick = { focusManager.clearFocus() }) { Text("Done") }
+                TextButton(onClick = { jumpToField(1) }) { Text("Next field ›") }
+            }
+        }
         // Bottom bar
         val p = pending
         if (p != null) {
@@ -306,15 +384,18 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { pickingSignature = true }) { Text("Sign") }
+                TextButton(onClick = { signTarget = null; pickingSignature = true }) { Text("Sign") }
+                if (fields.isNotEmpty()) {
+                    TextButton(onClick = { formMode = !formMode }) { Text(if (formMode) "Hide form" else "Form") }
+                }
                 TextButton(onClick = { showPages = true }) { Text("Pages (${pages.size})") }
                 if (zoom > 1f) TextButton(onClick = { zoom = 1f }) { Text("Fit") }
                 Box {
                     TextButton(onClick = { saveMenu = true }, enabled = !saving) { Text("Save") }
                     DropdownMenu(expanded = saveMenu, onDismissRequest = { saveMenu = false }) {
-                        DropdownMenuItem(text = { Text("Save a copy…") }, onClick = { saveMenu = false; save(false) })
+                        DropdownMenuItem(text = { Text("Save a copy…") }, onClick = { saveMenu = false; requestSave(false) })
                         if (document.canOverwrite) {
-                            DropdownMenuItem(text = { Text("Overwrite original") }, onClick = { saveMenu = false; save(true) })
+                            DropdownMenuItem(text = { Text("Overwrite original") }, onClick = { saveMenu = false; requestSave(true) })
                         }
                     }
                 }
@@ -342,6 +423,16 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 pickingSignature = false
                 startPlacing(sig)
             },
+        )
+    }
+
+    askFlatten?.let { overwrite ->
+        AlertDialog(
+            onDismissRequest = { askFlatten = null },
+            title = { Text("Save the form") },
+            text = { Text("Keep the fields editable, or flatten them so the values become part of the page and can't be changed?") },
+            confirmButton = { TextButton(onClick = { askFlatten = null; save(overwrite, flatten = false) }) { Text("Keep editable") } },
+            dismissButton = { TextButton(onClick = { askFlatten = null; save(overwrite, flatten = true) }) { Text("Flatten") } },
         )
     }
 

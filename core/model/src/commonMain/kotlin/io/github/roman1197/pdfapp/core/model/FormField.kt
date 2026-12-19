@@ -10,8 +10,11 @@ sealed interface FieldValue {
     data class Choice(val selected: List<String>) : FieldValue
 }
 
-/** One visible widget of a field. A field can have several widgets, on several pages. */
-data class FieldWidget(val page: PageId, val rect: RectPt)
+/**
+ * One visible widget of a field. A field can have several widgets, on several pages.
+ * [onValue] is the widget's "on" state for checkboxes and radio buttons (the export value).
+ */
+data class FieldWidget(val page: PageId, val rect: RectPt, val onValue: String? = null)
 
 data class FormField(
     /** Fully qualified name; unique in the document and stable across page edits. */
