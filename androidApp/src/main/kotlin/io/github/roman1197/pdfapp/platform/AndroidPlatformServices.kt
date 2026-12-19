@@ -1,0 +1,271 @@
+package io.github.roman1197.pdfapp.platform
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import io.github.roman1197.pdfapp.core.data.RecentFile
+import io.github.roman1197.pdfapp.core.files.PickedFile
+import io.github.roman1197.pdfapp.core.model.DocumentPages
+import io.github.roman1197.pdfapp.core.model.EditOp
+import io.github.roman1197.pdfapp.core.model.FormField
+import io.github.roman1197.pdfapp.core.model.PageId
+import io.github.roman1197.pdfapp.core.model.PageSource
+import io.github.roman1197.pdfapp.core.pdf.AppPlatform
+import io.github.roman1197.pdfapp.core.pdf.Destination
+import io.github.roman1197.pdfapp.core.pdf.PasswordRequiredException
+import io.github.roman1197.pdfapp.core.pdf.PendingRecovery
+import io.github.roman1197.pdfapp.core.pdf.SafeSave
+import io.github.roman1197.pdfapp.core.pdf.SaveResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+/** Must be created in Activity.onCreate: it registers the system pickers. */
+class AndroidPlatformServices(private val activity: ComponentActivity) : PlatformServices {
+    private val context: Context = activity.applicationContext
+    override val platform = AppPlatform.Android
+
+    private val _incoming = MutableStateFlow<PickedFile?>(null)
+    override val incoming: StateFlow<PickedFile?> = _incoming
+    override fun consumeIncoming() { _incoming.value = null }
+
+    private val files = AndroidFileGateway(context)
+    private val journal = AndroidRecoveryJournal(context)
+    private val workDir = File(context.cacheDir, "work").apply { mkdirs() }
+
+    private var pendingOpen: CompletableDeferred<Uri?>? = null
+    private val openLauncher = activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        pendingOpen?.complete(it)
+    }
+    private var pendingCreate: CompletableDeferred<Uri?>? = null
+    private val createLauncher = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
+        pendingCreate?.complete(it)
+    }
+
+    init {
+        PDFBoxResourceLoader.init(context)
+        // Working copies from an earlier run are never needed again.
+        workDir.listFiles()?.forEach { it.delete() }
+    }
+
+    /** Called for ACTION_VIEW / ACTION_SEND intents. */
+    fun handleIntent(intent: Intent?) {
+        val uri: Uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            else -> null
+        } ?: return
+        _incoming.value = PickedFile(uri.toString(), displayName(uri))
+    }
+
+    override suspend fun pickPdf(): PickedFile? {
+        val deferred = CompletableDeferred<Uri?>().also { pendingOpen = it }
+        openLauncher.launch(arrayOf("application/pdf"))
+        val uri = deferred.await() ?: return null
+        // Keep access across restarts so Recent files keep working; ask for write too, for Overwrite.
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }.recoverCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return PickedFile(uri.toString(), displayName(uri))
+    }
+
+    override suspend fun open(file: PickedFile, password: String?): OpenedDocument = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(file.uri)
+        val copy = File(workDir, "${UUID.randomUUID()}.pdf")
+        val input = try {
+            context.contentResolver.openInputStream(uri)
+        } catch (e: SecurityException) {
+            forgetRecentBlocking(file.uri)
+            throw IllegalStateException("The app no longer has access to this file. Open it again from Files.")
+        } ?: error("Can't read the file")
+        input.use { i -> copy.outputStream().use { i.copyTo(it) } }
+
+        // PdfBox reads the structure (page boxes, encryption); PdfRenderer draws.
+        var working = copy
+        val pages = try {
+            PdfBoxWriter.load(copy, password).use { doc ->
+                if (doc.isEncrypted) {
+                    // PdfRenderer can't open encrypted files: keep a decrypted private working copy.
+                    working = File(workDir, "${UUID.randomUUID()}-plain.pdf")
+                    doc.isAllSecurityToBeRemoved = true
+                    doc.save(working)
+                    copy.delete()
+                }
+                DocumentPages.open(doc.pages.map(PdfBoxWriter::pageBox))
+            }
+        } catch (e: InvalidPasswordException) {
+            copy.delete()
+            throw PasswordRequiredException(wrongPassword = password != null)
+        }
+
+        touchRecent(RecentFile(file.uri, file.displayName, pages.size, System.currentTimeMillis()))
+        AndroidDocument(context, file, working, pages, canOverwrite = hasWriteAccess(uri))
+    }
+
+    private fun hasWriteAccess(uri: Uri) =
+        context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+
+    override suspend fun createDocument(suggestedName: String): Destination? {
+        val deferred = CompletableDeferred<Uri?>().also { pendingCreate = it }
+        createLauncher.launch(suggestedName)
+        val uri = deferred.await() ?: return null
+        return Destination(uri.toString(), displayName(uri))
+    }
+
+    private fun safeSave() = SafeSave(
+        files = files,
+        journal = journal,
+        backupDir = "save-backups",
+        clock = System::currentTimeMillis,
+        newId = { UUID.randomUUID().toString() },
+        validate = { path ->
+            runCatching { PdfBoxWriter.load(files.privateFile(path), null).use { it.numberOfPages > 0 } }.getOrDefault(false)
+        },
+    )
+
+    private suspend fun writeResult(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean): File =
+        withContext(Dispatchers.IO) {
+            val doc = document as AndroidDocument
+            val out = File(workDir, "${UUID.randomUUID()}-out.pdf")
+            PdfBoxWriter.save(context, doc.workFile, null, doc.pages, ops, out, flattenForms)
+            out
+        }
+
+    override suspend fun saveAs(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean, to: Destination): SaveResult {
+        val out = writeResult(document, ops, flattenForms)
+        return try { safeSave().saveAs(out.absolutePath, to) } finally { out.delete() }
+    }
+
+    override suspend fun overwrite(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean): SaveResult {
+        val out = writeResult(document, ops, flattenForms)
+        val original = Destination(document.file.uri, document.file.displayName)
+        return try { safeSave().overwrite(out.absolutePath, original) } finally { out.delete() }
+    }
+
+    override suspend fun pendingRecoveries(): List<PendingRecovery> = journal.pending()
+    override suspend fun restore(entry: PendingRecovery): SaveResult = safeSave().restore(entry)
+    override suspend fun discardRecovery(entry: PendingRecovery) {
+        files.deletePrivate(entry.backupPath)
+        journal.remove(entry.backupPath)
+    }
+
+    override fun share(destination: Destination) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse(destination.uri))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            activity.startActivity(Intent.createChooser(send, destination.displayName))
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
+
+    // Recent files: a small JSON list in SharedPreferences.
+    private val prefs = context.getSharedPreferences("recent_files", Context.MODE_PRIVATE)
+
+    private fun readRecents(): List<RecentFile> {
+        val arr = runCatching { JSONArray(prefs.getString("items", "[]")) }.getOrElse { JSONArray() }
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            RecentFile(o.getString("uri"), o.getString("name"), o.getInt("pages"), o.getLong("at"))
+        }
+    }
+
+    private fun writeRecents(items: List<RecentFile>) {
+        val arr = JSONArray()
+        items.sortedByDescending { it.openedAtMillis }.take(20).forEach {
+            arr.put(JSONObject().put("uri", it.uri).put("name", it.displayName).put("pages", it.pageCount).put("at", it.openedAtMillis))
+        }
+        prefs.edit().putString("items", arr.toString()).apply()
+    }
+
+    private fun touchRecent(file: RecentFile) {
+        // Only files the app can reopen later (persisted permission) belong in Recent.
+        val uri = Uri.parse(file.uri)
+        if (context.contentResolver.persistedUriPermissions.none { it.uri == uri }) return
+        writeRecents(readRecents().filterNot { it.uri == file.uri } + file)
+    }
+
+    private fun forgetRecentBlocking(uri: String) = writeRecents(readRecents().filterNot { it.uri == uri })
+
+    override suspend fun recentFiles(): List<RecentFile> = withContext(Dispatchers.IO) { readRecents() }
+    override suspend fun forgetRecent(uri: String) = withContext(Dispatchers.IO) {
+        forgetRecentBlocking(uri)
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+        Unit
+    }
+
+    private fun displayName(uri: Uri): String {
+        val fromProvider = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()
+        return fromProvider ?: uri.lastPathSegment?.substringAfterLast('/') ?: "document.pdf"
+    }
+}
+
+/** An open document: a private working copy rendered with the system PdfRenderer. */
+class AndroidDocument(
+    private val context: Context,
+    override val file: PickedFile,
+    val workFile: File,
+    override val pages: DocumentPages,
+    override val canOverwrite: Boolean,
+) : OpenedDocument {
+    private val pfd = ParcelFileDescriptor.open(workFile, ParcelFileDescriptor.MODE_READ_ONLY)
+    private val renderer = PdfRenderer(pfd)
+    private val lock = Mutex() // PdfRenderer allows one open page at a time
+
+    override suspend fun render(page: PageId, widthPx: Int): ImageBitmap = lock.withLock {
+        withContext(Dispatchers.IO) {
+            val index = (pages[page].source as PageSource.Original).index
+            renderer.openPage(index).use { p ->
+                val height = (widthPx.toLong() * p.height / p.width).toInt().coerceAtLeast(1)
+                val bitmap = Bitmap.createBitmap(widthPx, height, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(Color.WHITE)
+                p.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap.asImageBitmap()
+            }
+        }
+    }
+
+    override suspend fun formFields(): List<FormField> = withContext(Dispatchers.IO) {
+        PdfBoxWriter.load(workFile, null).use { PdfBoxWriter.formFields(it, pages) }
+    }
+
+    override fun close() {
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+        workFile.delete()
+    }
+}

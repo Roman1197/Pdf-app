@@ -10,6 +10,9 @@ dependencies {
     implementation(projects.composeApp)
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.foundation)
+    implementation(libs.compose.ui)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.pdfbox.android)
 }
 
 // Release signing from CI secrets; without them the release build is left unsigned.

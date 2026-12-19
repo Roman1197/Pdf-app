@@ -1,0 +1,39 @@
+package io.github.roman1197.pdfapp.platform
+
+import io.github.roman1197.pdfapp.core.data.InMemoryRecentFiles
+import io.github.roman1197.pdfapp.core.data.RecentFile
+import io.github.roman1197.pdfapp.core.files.PickedFile
+import io.github.roman1197.pdfapp.core.model.EditOp
+import io.github.roman1197.pdfapp.core.pdf.AppPlatform
+import io.github.roman1197.pdfapp.core.pdf.Destination
+import io.github.roman1197.pdfapp.core.pdf.PendingRecovery
+import io.github.roman1197.pdfapp.core.pdf.SaveResult
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * iOS services. The Android app is built first; on iOS the file picker and PDFKit engine come later,
+ * so for now opening a file reports that it isn't available yet.
+ */
+class IosPlatformServices : PlatformServices {
+    override val platform = AppPlatform.Ios
+    private val _incoming = MutableStateFlow<PickedFile?>(null)
+    override val incoming: StateFlow<PickedFile?> = _incoming
+    private val recents = InMemoryRecentFiles()
+
+    override fun consumeIncoming() { _incoming.value = null }
+    override suspend fun pickPdf(): PickedFile? = throw UnsupportedOperationException("Opening files on iPhone is coming soon")
+    override suspend fun open(file: PickedFile, password: String?): OpenedDocument =
+        throw UnsupportedOperationException("Opening files on iPhone is coming soon")
+    override suspend fun recentFiles(): List<RecentFile> = recents.list()
+    override suspend fun forgetRecent(uri: String) = recents.remove(uri)
+    override suspend fun createDocument(suggestedName: String): Destination? = null
+    override suspend fun saveAs(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean, to: Destination) =
+        SaveResult.NotSaved("Not available on iPhone yet")
+    override suspend fun overwrite(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean) =
+        SaveResult.NotSaved("Not available on iPhone yet")
+    override suspend fun pendingRecoveries(): List<PendingRecovery> = emptyList()
+    override suspend fun restore(entry: PendingRecovery) = SaveResult.NotSaved("Not available on iPhone yet")
+    override suspend fun discardRecovery(entry: PendingRecovery) = Unit
+    override fun share(destination: Destination) = Unit
+}
