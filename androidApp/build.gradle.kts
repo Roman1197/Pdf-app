@@ -24,10 +24,19 @@ android {
         applicationId = "io.github.roman1197.pdfapp"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI passes its run number so each build is a newer version than the one on the phone.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
     signingConfigs {
+        // One debug key for every machine and CI run, so a new debug APK installs over the old one
+        // instead of failing with "App not installed". It is public on purpose: debug builds only.
+        getByName("debug") {
+            storeFile = file("ci-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystoreB64 != null) {
             create("release") {
                 keystoreFile.parentFile.mkdirs()

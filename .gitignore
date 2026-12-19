@@ -21,4 +21,6 @@ node_modules/
 # Never commit signing keys or private test documents (the repo is public)
 *.jks
 *.keystore
+# Shared debug key so every CI build installs over the previous one. Not secret by design.
+!androidApp/ci-debug.keystore
 samples/private/
