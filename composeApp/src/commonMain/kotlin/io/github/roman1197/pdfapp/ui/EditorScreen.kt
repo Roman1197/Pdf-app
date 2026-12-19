@@ -55,6 +55,22 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.roman1197.pdfapp.core.model.PageId
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import io.github.roman1197.pdfapp.core.model.EditOp
+import io.github.roman1197.pdfapp.core.model.PageTransform
+import io.github.roman1197.pdfapp.core.model.PngImage
+import io.github.roman1197.pdfapp.core.model.RectPx
+import io.github.roman1197.pdfapp.core.model.StampPlacement
+import io.github.roman1197.pdfapp.core.signatures.Signature
+import io.github.roman1197.pdfapp.core.signatures.SignatureKind
+import io.github.roman1197.pdfapp.ui.signatures.SignatureLibraryScreen
+import io.github.roman1197.pdfapp.ui.signatures.rememberSignatureRenderer
+import kotlin.math.roundToInt
 import io.github.roman1197.pdfapp.core.pdf.EditKind
 import io.github.roman1197.pdfapp.core.pdf.SavePolicy
 import io.github.roman1197.pdfapp.core.pdf.SaveResult
@@ -87,19 +103,39 @@ class PageCache(private val document: OpenedDocument, private val maxEntries: In
     }
 }
 
+/** A stamp being placed: position as fractions of the page, width as a fraction of page width. */
+private class Pending(
+    val page: PageId,
+    val png: PngImage,
+    val bitmap: ImageBitmap,
+    cx: Float, cy: Float, w: Float,
+) {
+    var cx by mutableFloatStateOf(cx)
+    var cy by mutableFloatStateOf(cy)
+    var w by mutableFloatStateOf(w)
+    val aspect: Float get() = bitmap.height.toFloat() / bitmap.width
+}
+
 @Composable
 fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> Unit) {
     val document = state.document
+    @Suppress("UNUSED_VARIABLE") val version = state.version // recompose on edits
     val pages = state.session.pages.pages
     val cache = remember(document) { PageCache(document) }
     val thumbs = remember(document) { PageCache(document, maxEntries = 64) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val renderer = rememberSignatureRenderer(services)
+    val stampBitmaps = remember(document) { HashMap<PngImage, ImageBitmap>() }
     var zoom by remember { mutableFloatStateOf(1f) }
     var showPages by remember { mutableStateOf(false) }
+    var pickingSignature by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Pending?>(null) }
     var saveMenu by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+
+    fun bitmapOf(png: PngImage): ImageBitmap = stampBitmaps.getOrPut(png) { services.decodeImage(png.bytes) }
 
     fun handle(result: SaveResult) {
         when (result) {
@@ -121,7 +157,8 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 if (overwrite) {
                     handle(services.overwrite(document, state.session.ops, flattenForms = false))
                 } else {
-                    val name = SavePolicy.suggestedName(document.file.displayName, EditKind.Edited)
+                    val kind = if (state.session.ops.any { it is EditOp.PlaceImage }) EditKind.Signed else EditKind.Edited
+                    val name = SavePolicy.suggestedName(document.file.displayName, kind)
                     val dest = services.createDocument(name) ?: return@launch
                     handle(services.saveAs(document, state.session.ops, flattenForms = false, to = dest))
                 }
@@ -133,6 +170,30 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 saving = false
             }
         }
+    }
+
+    fun startPlacing(sig: Signature) {
+        val bitmap = renderer.render(sig) ?: return
+        val png = PngImage(services.encodePng(bitmap))
+        stampBitmaps[png] = bitmap
+        val page = pages.getOrNull(listState.firstVisibleItemIndex) ?: pages.first()
+        val width = if (sig.kind == SignatureKind.Initials) 0.15f else 0.35f
+        pending = Pending(page.id, png, bitmap, cx = 0.5f, cy = 0.5f, w = width)
+    }
+
+    fun place() {
+        val p = pending ?: return
+        val box = state.session.pages[p.page].box
+        val size = box.displaySize
+        // Overlay in page points (scale 1): fractions × displayed size.
+        val t = PageTransform(box, 1f)
+        val wPt = p.w * size.width
+        val hPt = wPt * p.aspect
+        val cxPt = p.cx * size.width
+        val cyPt = p.cy * size.height
+        val rect = RectPx(cxPt - wPt / 2, cyPt - hPt / 2, cxPt + wPt / 2, cyPt + hPt / 2)
+        state.perform(EditOp.PlaceImage(p.page, StampPlacement.fromScreen(t, rect), p.png))
+        pending = null
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -150,13 +211,16 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 style = MaterialTheme.typography.titleMedium,
             )
             if (saving) CircularProgressIndicator(modifier = Modifier.padding(8.dp))
+            TextButton(onClick = { state.undo() }, enabled = state.session.canUndo && pending == null) { Text("Undo") }
+            TextButton(onClick = { state.redo() }, enabled = state.session.canRedo && pending == null) { Text("Redo") }
         }
         HorizontalDivider()
 
         // Pages
         BoxWithConstraints(
             modifier = Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
-                .pointerInput(Unit) {
+                .pointerInput(pending == null) {
+                    if (pending != null) return@pointerInput // two fingers resize the stamp instead
                     // Two-finger pinch zooms; one finger scrolls as usual.
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -180,12 +244,37 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 ) {
                     itemsIndexed(pages, key = { _, p -> p.id.value }) { _, page ->
                         val size = page.box.displaySize
-                        PageImage(
-                            cache = cache,
-                            page = page.id,
-                            widthPx = pageWidthPx,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(size.width / size.height),
-                        )
+                        Box(Modifier.fillMaxWidth().aspectRatio(size.width / size.height)) {
+                            PageImage(cache = cache, page = page.id, widthPx = pageWidthPx, modifier = Modifier.fillMaxSize())
+                            val scale = pageWidthPx / size.width
+                            val t = PageTransform(page.box, scale)
+                            // Stamps already placed on this page.
+                            for (op in state.session.opsOn(page.id)) {
+                                if (op !is EditOp.PlaceImage) continue
+                                val c = t.toScreen(op.placement.center)
+                                val w = op.placement.size.width * scale
+                                val h = op.placement.size.height * scale
+                                StampImage(bitmapOf(op.image), c.x - w / 2, c.y - h / 2, w, h, op.placement.rotationCw)
+                            }
+                            val p = pending
+                            if (p != null && p.page == page.id) {
+                                val pagePxH = pageWidthPx * size.height / size.width
+                                val w = p.w * pageWidthPx
+                                val h = w * p.aspect
+                                StampImage(
+                                    p.bitmap, p.cx * pageWidthPx - w / 2, p.cy * pagePxH - h / 2, w, h, 0f,
+                                    modifier = Modifier
+                                        .border(2.dp, MaterialTheme.colorScheme.primary)
+                                        .pointerInput(p) {
+                                            detectTransformGestures { _, pan, gestureZoom, _ ->
+                                                p.w = (p.w * gestureZoom).coerceIn(0.05f, 1f)
+                                                p.cx = (p.cx + pan.x / pageWidthPx).coerceIn(0f, 1f)
+                                                p.cy = (p.cy + pan.y / pagePxH).coerceIn(0f, 1f)
+                                            }
+                                        },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -193,19 +282,40 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
 
         HorizontalDivider()
         // Bottom bar
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = { showPages = true }) { Text("Pages (${pages.size})") }
-            if (zoom > 1f) TextButton(onClick = { zoom = 1f }) { Text("Fit width") }
-            Box {
-                TextButton(onClick = { saveMenu = true }, enabled = !saving) { Text("Save") }
-                DropdownMenu(expanded = saveMenu, onDismissRequest = { saveMenu = false }) {
-                    DropdownMenuItem(text = { Text("Save a copy…") }, onClick = { saveMenu = false; save(false) })
-                    if (document.canOverwrite) {
-                        DropdownMenuItem(text = { Text("Overwrite original") }, onClick = { saveMenu = false; save(true) })
+        val p = pending
+        if (p != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { pending = null }) { Text("Cancel") }
+                TextButton(onClick = { p.w = (p.w * 0.85f).coerceAtLeast(0.05f) }) { Text("Smaller") }
+                TextButton(onClick = { p.w = (p.w * 1.15f).coerceAtMost(1f) }) { Text("Bigger") }
+                Button(onClick = { place() }) { Text("Place") }
+            }
+            Text(
+                "Drag the signature into place; pinch it or use Bigger/Smaller to resize.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { pickingSignature = true }) { Text("Sign") }
+                TextButton(onClick = { showPages = true }) { Text("Pages (${pages.size})") }
+                if (zoom > 1f) TextButton(onClick = { zoom = 1f }) { Text("Fit") }
+                Box {
+                    TextButton(onClick = { saveMenu = true }, enabled = !saving) { Text("Save") }
+                    DropdownMenu(expanded = saveMenu, onDismissRequest = { saveMenu = false }) {
+                        DropdownMenuItem(text = { Text("Save a copy…") }, onClick = { saveMenu = false; save(false) })
+                        if (document.canOverwrite) {
+                            DropdownMenuItem(text = { Text("Overwrite original") }, onClick = { saveMenu = false; save(true) })
+                        }
                     }
                 }
             }
@@ -224,6 +334,17 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
         )
     }
 
+    if (pickingSignature) {
+        SignatureLibraryScreen(
+            services = services,
+            onClose = { pickingSignature = false },
+            onPick = { sig ->
+                pickingSignature = false
+                startPlacing(sig)
+            },
+        )
+    }
+
     message?.let {
         AlertDialog(
             onDismissRequest = { message = null },
@@ -231,6 +352,29 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
             text = { Text(it) },
         )
     }
+}
+
+@Composable
+private fun StampImage(
+    bitmap: ImageBitmap,
+    leftPx: Float,
+    topPx: Float,
+    widthPx: Float,
+    heightPx: Float,
+    rotationCw: Float,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    Image(
+        bitmap = bitmap,
+        contentDescription = null,
+        contentScale = ContentScale.FillBounds,
+        modifier = Modifier
+            .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
+            .size(with(density) { widthPx.toDp() }, with(density) { heightPx.toDp() })
+            .graphicsLayer { rotationZ = rotationCw }
+            .then(modifier),
+    )
 }
 
 @Composable

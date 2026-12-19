@@ -11,6 +11,7 @@ import io.github.roman1197.pdfapp.core.pdf.AppPlatform
 import io.github.roman1197.pdfapp.core.pdf.Destination
 import io.github.roman1197.pdfapp.core.pdf.PendingRecovery
 import io.github.roman1197.pdfapp.core.pdf.SaveResult
+import io.github.roman1197.pdfapp.core.signatures.SignatureVault
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -49,6 +50,18 @@ interface PlatformServices {
     suspend fun discardRecovery(entry: PendingRecovery)
 
     fun share(destination: Destination)
+
+    /** Encrypted, device-only storage for signatures (excluded from backups). */
+    val signatureVault: SignatureVault
+
+    /** Lets the person pick a photo of a signature on paper; returns a transparent PNG of the ink, or null. */
+    suspend fun importSignaturePhoto(): ByteArray?
+
+    fun encodePng(image: ImageBitmap): ByteArray
+    fun decodeImage(bytes: ByteArray): ImageBitmap
+
+    /** Hides the screen from screenshots and the app switcher while signatures are shown. */
+    fun setScreenSecure(secure: Boolean)
 }
 
 interface OpenedDocument {

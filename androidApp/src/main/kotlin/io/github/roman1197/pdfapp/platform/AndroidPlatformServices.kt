@@ -4,6 +4,12 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.view.WindowManager
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.ui.graphics.asAndroidBitmap
+import io.github.roman1197.pdfapp.core.signatures.SignatureVault
+import java.io.ByteArrayOutputStream
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -60,6 +66,36 @@ class AndroidPlatformServices(private val activity: ComponentActivity) : Platfor
     private var pendingCreate: CompletableDeferred<Uri?>? = null
     private val createLauncher = activity.registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
         pendingCreate?.complete(it)
+    }
+
+    private var pendingImage: CompletableDeferred<Uri?>? = null
+    private val imageLauncher = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        pendingImage?.complete(it)
+    }
+
+    override val signatureVault: SignatureVault = AndroidSignatureVault(context)
+
+    override suspend fun importSignaturePhoto(): ByteArray? {
+        val deferred = CompletableDeferred<Uri?>().also { pendingImage = it }
+        imageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        val uri = deferred.await() ?: return null
+        return withContext(Dispatchers.Default) {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+            SignaturePhoto.extractInk(bytes)
+        }
+    }
+
+    override fun encodePng(image: ImageBitmap): ByteArray =
+        ByteArrayOutputStream().also { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+
+    override fun decodeImage(bytes: ByteArray): ImageBitmap =
+        (BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)).asImageBitmap()
+
+    override fun setScreenSecure(secure: Boolean) {
+        activity.runOnUiThread {
+            if (secure) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     init {

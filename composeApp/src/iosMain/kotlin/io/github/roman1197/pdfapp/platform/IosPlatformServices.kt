@@ -8,6 +8,9 @@ import io.github.roman1197.pdfapp.core.pdf.AppPlatform
 import io.github.roman1197.pdfapp.core.pdf.Destination
 import io.github.roman1197.pdfapp.core.pdf.PendingRecovery
 import io.github.roman1197.pdfapp.core.pdf.SaveResult
+import io.github.roman1197.pdfapp.core.signatures.Signature
+import io.github.roman1197.pdfapp.core.signatures.SignatureVault
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -36,4 +39,16 @@ class IosPlatformServices : PlatformServices {
     override suspend fun restore(entry: PendingRecovery) = SaveResult.NotSaved("Not available on iPhone yet")
     override suspend fun discardRecovery(entry: PendingRecovery) = Unit
     override fun share(destination: Destination) = Unit
+
+    override val signatureVault: SignatureVault = object : SignatureVault {
+        private val items = mutableMapOf<String, Signature>()
+        override suspend fun list() = items.values.toList()
+        override suspend fun save(signature: Signature) { items[signature.id] = signature }
+        override suspend fun load(id: String) = items[id]
+        override suspend fun delete(id: String) { items.remove(id) }
+    }
+    override suspend fun importSignaturePhoto(): ByteArray? = null
+    override fun encodePng(image: ImageBitmap): ByteArray = ByteArray(0)
+    override fun decodeImage(bytes: ByteArray): ImageBitmap = ImageBitmap(1, 1)
+    override fun setScreenSecure(secure: Boolean) = Unit
 }

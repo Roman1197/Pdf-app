@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,16 +18,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import io.github.roman1197.pdfapp.core.files.PickedFile
+import io.github.roman1197.pdfapp.core.model.EditOp
 import io.github.roman1197.pdfapp.core.model.EditSession
 import io.github.roman1197.pdfapp.core.pdf.PasswordRequiredException
 import io.github.roman1197.pdfapp.platform.OpenedDocument
 import io.github.roman1197.pdfapp.platform.PlatformServices
+import io.github.roman1197.pdfapp.ui.signatures.SignatureLibraryScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** One open document and its edits. */
+/** One open document and its edits; [version] changes on every edit so the UI recomposes. */
 class EditorState(val document: OpenedDocument) {
     val session = EditSession(document.pages)
+    var version by mutableIntStateOf(0)
+        private set
+
+    fun perform(op: EditOp) { session.perform(op); version++ }
+    fun undo() { session.undo(); version++ }
+    fun redo() { session.redo(); version++ }
 }
 
 private class PasswordPrompt(val file: PickedFile, val wrong: Boolean)
@@ -68,12 +77,16 @@ fun App(services: PlatformServices) {
                 }
             }
 
+            var showSignatures by remember { mutableStateOf(false) }
             val current = editor
-            if (current == null) {
+            if (current == null && showSignatures) {
+                SignatureLibraryScreen(services = services, onClose = { showSignatures = false })
+            } else if (current == null) {
                 HomeScreen(
                     services = services,
                     busy = busy,
                     onOpen = { open(it) },
+                    onSignatures = { showSignatures = true },
                 )
             } else {
                 EditorScreen(
