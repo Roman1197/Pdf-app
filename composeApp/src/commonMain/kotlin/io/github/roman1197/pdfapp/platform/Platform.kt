@@ -41,7 +41,13 @@ interface PlatformServices {
     suspend fun createDocument(suggestedName: String): Destination?
 
     /** Writes the edited PDF to a new file the person picked. */
-    suspend fun saveAs(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean, to: Destination): SaveResult
+    suspend fun saveAs(
+        document: OpenedDocument,
+        ops: List<EditOp>,
+        flattenForms: Boolean,
+        to: Destination,
+        compressImages: Boolean = false,
+    ): SaveResult
 
     /** Replaces the original, keeping a verified backup until the write is checked. */
     suspend fun overwrite(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean): SaveResult
@@ -80,6 +86,15 @@ interface PlatformServices {
 
     /** Today's date as people write it here, for the Date stamp. */
     fun today(): String
+
+    fun setting(key: String): String?
+    fun setSetting(key: String, value: String?)
+
+    /** True if the phone can ask for a fingerprint, face or screen lock. */
+    val canAuthenticate: Boolean
+
+    /** Asks for fingerprint, face or the screen lock; true when it succeeded. */
+    suspend fun authenticate(reason: String): Boolean
 }
 
 /** One photo in "Photos to PDF", with extra clockwise quarter turns the person added. */

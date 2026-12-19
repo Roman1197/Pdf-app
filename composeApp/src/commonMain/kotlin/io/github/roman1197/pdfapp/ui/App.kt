@@ -7,6 +7,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,7 +44,10 @@ private class PasswordPrompt(val file: PickedFile, val wrong: Boolean)
 
 @Composable
 fun App(services: PlatformServices) {
-    PdfAppTheme {
+    var theme by remember {
+        mutableStateOf(AppTheme.entries.firstOrNull { it.name == services.setting(SETTING_THEME) } ?: AppTheme.CleanPaper)
+    }
+    PdfAppTheme(theme) {
         Surface(modifier = Modifier.fillMaxSize()) {
             var editor by remember { mutableStateOf<EditorState?>(null) }
             var busy by remember { mutableStateOf(false) }
@@ -79,8 +84,19 @@ fun App(services: PlatformServices) {
 
             var showSignatures by remember { mutableStateOf(false) }
             var showPhotos by remember { mutableStateOf(false) }
+            var showSettings by remember { mutableStateOf(false) }
             val current = editor
-            if (current == null && showSignatures) {
+            if (current == null && showSettings) {
+                SettingsScreen(
+                    services = services,
+                    theme = theme,
+                    onTheme = {
+                        theme = it
+                        services.setSetting(SETTING_THEME, it.name)
+                    },
+                    onClose = { showSettings = false },
+                )
+            } else if (current == null && showSignatures) {
                 SignatureLibraryScreen(services = services, onClose = { showSignatures = false })
             } else if (current == null && showPhotos) {
                 PhotosToPdfScreen(
@@ -98,6 +114,7 @@ fun App(services: PlatformServices) {
                     onOpen = { open(it) },
                     onSignatures = { showSignatures = true },
                     onPhotos = { showPhotos = true },
+                    onSettings = { showSettings = true },
                     onScan = {
                         scope.launch {
                             try {
@@ -133,6 +150,8 @@ fun App(services: PlatformServices) {
                 )
             }
 
+            AppLock(services)
+
             error?.let { message ->
                 AlertDialog(
                     onDismissRequest = { error = null },
@@ -163,4 +182,28 @@ private fun PasswordDialog(fileName: String, wrong: Boolean, onDismiss: () -> Un
         confirmButton = { TextButton(onClick = { onSubmit(password) }, enabled = password.isNotEmpty()) { Text("Open") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Covers the app until the person unlocks, when App lock is on; locks again after a minute away. */
+@Composable
+private fun AppLock(services: PlatformServices) {
+    fun enabled() = services.setting(SETTING_LOCK) == "on" && services.canAuthenticate
+    var locked by remember { mutableStateOf(enabled()) }
+    var stoppedAt by remember { mutableStateOf<kotlin.time.TimeMark?>(null) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stoppedAt = kotlin.time.TimeSource.Monotonic.markNow() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        val away = stoppedAt?.elapsedNow()
+        if (away != null && away.inWholeSeconds >= 60 && enabled()) locked = true
+        stoppedAt = null
+    }
+    val scope = rememberCoroutineScope()
+    if (!locked) return
+    LaunchedEffect(Unit) { if (services.authenticate("Unlock PDF App")) locked = false }
+    Surface(Modifier.fillMaxSize()) {
+        androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+            androidx.compose.material3.Button(onClick = {
+                scope.launch { if (services.authenticate("Unlock PDF App")) locked = false }
+            }) { Text("Unlock") }
+        }
+    }
 }

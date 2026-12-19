@@ -151,6 +151,7 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
     var focusTarget by remember { mutableStateOf<String?>(null) }
     var signTarget by remember { mutableStateOf<Pair<PageId, FieldWidget>?>(null) }
     var askFlatten by remember { mutableStateOf<Boolean?>(null) } // overwrite? while asking
+    var compress by remember { mutableStateOf(false) } // "smaller copy" chosen
     val focusManager = LocalFocusManager.current
     var textTool by remember { mutableStateOf<String?>(null) } // "text" or "date" while waiting for a tap
     var textDraft by remember { mutableStateOf<Pair<PageId, PointPt>?>(null) }
@@ -202,7 +203,7 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                     }
                     val name = SavePolicy.suggestedName(document.file.displayName, kind)
                     val dest = services.createDocument(name) ?: return@launch
-                    handle(services.saveAs(document, state.session.ops, flattenForms = flatten, to = dest))
+                    handle(services.saveAs(document, state.session.ops, flattenForms = flatten, to = dest, compressImages = compress))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -433,7 +434,8 @@ fun EditorScreen(services: PlatformServices, state: EditorState, onClose: () -> 
                 Box {
                     TextButton(onClick = { saveMenu = true }, enabled = !saving) { Text("Save") }
                     DropdownMenu(expanded = saveMenu, onDismissRequest = { saveMenu = false }) {
-                        DropdownMenuItem(text = { Text("Save a copy…") }, onClick = { saveMenu = false; requestSave(false) })
+                        DropdownMenuItem(text = { Text("Save a copy…") }, onClick = { saveMenu = false; compress = false; requestSave(false) })
+                        DropdownMenuItem(text = { Text("Save a smaller copy…") }, onClick = { saveMenu = false; compress = true; requestSave(false) })
                         if (document.canOverwrite) {
                             DropdownMenuItem(text = { Text("Overwrite original") }, onClick = { saveMenu = false; requestSave(true) })
                         }

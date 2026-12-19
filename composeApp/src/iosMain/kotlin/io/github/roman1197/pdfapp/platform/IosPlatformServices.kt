@@ -32,7 +32,7 @@ class IosPlatformServices : PlatformServices {
     override suspend fun recentFiles(): List<RecentFile> = recents.list()
     override suspend fun forgetRecent(uri: String) = recents.remove(uri)
     override suspend fun createDocument(suggestedName: String): Destination? = null
-    override suspend fun saveAs(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean, to: Destination) =
+    override suspend fun saveAs(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean, to: Destination, compressImages: Boolean) =
         SaveResult.NotSaved("Not available on iPhone yet")
     override suspend fun overwrite(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean) =
         SaveResult.NotSaved("Not available on iPhone yet")
@@ -58,4 +58,9 @@ class IosPlatformServices : PlatformServices {
         throw UnsupportedOperationException("Not available on iPhone yet")
     override suspend fun scanDocument(): PickedFile? = throw UnsupportedOperationException("Not available on iPhone yet")
     override fun today(): String = ""
+    private val settings = mutableMapOf<String, String>()
+    override fun setting(key: String): String? = settings[key]
+    override fun setSetting(key: String, value: String?) { if (value == null) settings.remove(key) else settings[key] = value }
+    override val canAuthenticate: Boolean = false
+    override suspend fun authenticate(reason: String): Boolean = true
 }

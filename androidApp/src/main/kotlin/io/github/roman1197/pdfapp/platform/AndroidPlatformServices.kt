@@ -22,7 +22,12 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -54,7 +59,7 @@ import java.io.File
 import java.util.UUID
 
 /** Must be created in Activity.onCreate: it registers the system pickers. */
-class AndroidPlatformServices(private val activity: ComponentActivity) : PlatformServices {
+class AndroidPlatformServices(private val activity: FragmentActivity) : PlatformServices {
     private val context: Context = activity.applicationContext
     override val platform = AppPlatform.Android
 
@@ -145,6 +150,35 @@ class AndroidPlatformServices(private val activity: ComponentActivity) : Platfor
         val uri = deferred.await() ?: return null
         val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm", java.util.Locale.US).format(java.util.Date())
         return PickedFile(uri.toString(), "Scan $stamp.pdf")
+    }
+
+    private val settingsPrefs by lazy { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    override fun setting(key: String): String? = settingsPrefs.getString(key, null)
+    override fun setSetting(key: String, value: String?) {
+        settingsPrefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+    }
+
+    override val canAuthenticate: Boolean
+        get() = BiometricManager.from(activity).canAuthenticate(BIOMETRIC_WEAK or DEVICE_CREDENTIAL) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+
+    override suspend fun authenticate(reason: String): Boolean {
+        val result = CompletableDeferred<Boolean>()
+        val prompt = BiometricPrompt(
+            activity,
+            ContextCompat.getMainExecutor(activity),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) { result.complete(true) }
+                override fun onAuthenticationError(code: Int, msg: CharSequence) { result.complete(false) }
+            },
+        )
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle(reason)
+                .setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL)
+                .build(),
+        )
+        return result.await()
     }
 
     override fun today(): String =
@@ -242,16 +276,22 @@ class AndroidPlatformServices(private val activity: ComponentActivity) : Platfor
         },
     )
 
-    private suspend fun writeResult(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean): File =
+    private suspend fun writeResult(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean, compress: Boolean = false): File =
         withContext(Dispatchers.IO) {
             val doc = document as AndroidDocument
             val out = File(workDir, "${UUID.randomUUID()}-out.pdf")
-            PdfBoxWriter.save(context, doc.workFile, null, doc.pages, ops, out, flattenForms)
+            PdfBoxWriter.save(context, doc.workFile, null, doc.pages, ops, out, flattenForms, compress)
             out
         }
 
-    override suspend fun saveAs(document: OpenedDocument, ops: List<EditOp>, flattenForms: Boolean, to: Destination): SaveResult {
-        val out = writeResult(document, ops, flattenForms)
+    override suspend fun saveAs(
+        document: OpenedDocument,
+        ops: List<EditOp>,
+        flattenForms: Boolean,
+        to: Destination,
+        compressImages: Boolean,
+    ): SaveResult {
+        val out = writeResult(document, ops, flattenForms, compressImages)
         return try { safeSave().saveAs(out.absolutePath, to) } finally { out.delete() }
     }
 

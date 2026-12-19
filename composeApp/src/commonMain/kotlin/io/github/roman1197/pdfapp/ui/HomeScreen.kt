@@ -47,6 +47,7 @@ fun HomeScreen(
     onSignatures: () -> Unit,
     onPhotos: () -> Unit,
     onScan: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var recents by remember { mutableStateOf<List<RecentFile>>(emptyList()) }
@@ -65,6 +66,7 @@ fun HomeScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("PDF App", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
             if (busy) CircularProgressIndicator(modifier = Modifier.height(24.dp))
+            TextButton(onClick = onSettings) { Text("Settings") }
         }
 
         for (entry in recoveries) {

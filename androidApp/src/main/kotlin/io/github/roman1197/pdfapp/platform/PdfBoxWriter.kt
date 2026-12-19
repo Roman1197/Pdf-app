@@ -1,6 +1,7 @@
 package io.github.roman1197.pdfapp.platform
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.icu.text.Bidi
 import com.tom_roush.pdfbox.cos.COSName
@@ -11,7 +12,10 @@ import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
+import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDField
@@ -88,6 +92,7 @@ object PdfBoxWriter {
         ops: List<EditOp>,
         target: File,
         flattenForms: Boolean,
+        compressImages: Boolean = false,
     ) {
         load(source, password).use { out ->
             out.isAllSecurityToBeRemoved = true
@@ -128,7 +133,29 @@ object PdfBoxWriter {
             val tree = out.pages
             while (tree.count > 0) tree.remove(0)
             finalPages.forEach(tree::add)
+            if (compressImages) finalPages.forEach { shrinkImages(out, it.resources ?: return@forEach) }
             out.save(target)
+        }
+    }
+
+    /** Re-encodes large opaque photos as smaller JPEGs (max 1600 px, quality 60) for "Save a smaller copy". */
+    private fun shrinkImages(out: PDDocument, resources: PDResources, depth: Int = 0) {
+        if (depth > 3) return
+        for (name in resources.xObjectNames.toList()) {
+            val x = runCatching { resources.getXObject(name) }.getOrNull() ?: continue
+            if (x is PDFormXObject) { x.resources?.let { shrinkImages(out, it, depth + 1) }; continue }
+            val img = x as? PDImageXObject ?: continue
+            if (img.cosObject.containsKey(COSName.SMASK) || img.isStencil) continue
+            val big = maxOf(img.width, img.height)
+            if (big < 400) continue
+            val bitmap = runCatching { img.image }.getOrNull() ?: continue
+            val scale = minOf(1f, 1600f / big)
+            val scaled = if (scale < 1f) {
+                Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            } else bitmap
+            val jpeg = JPEGFactory.createFromImage(out, scaled, 0.6f)
+            val before = img.cosObject.length
+            if (jpeg.cosObject.length < before) resources.put(name, jpeg)
         }
     }
 

@@ -14,6 +14,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.pdfbox.android)
     implementation(libs.mlkit.docscanner)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment)
 }
 
 // Release signing from CI secrets; without them the release build is left unsigned.
